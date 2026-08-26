@@ -224,6 +224,64 @@ The error type string.
 `edit`.**to_m2**(id=0)  
 Format the edit for an output M2 file. `id` is the annotator id.	
 
+## HTTP Service (batch annotation API)
+
+A FastAPI wrapper exposes ERRANT as a batch HTTP API for other applications (e.g. Java grammar-correction clients). Given original/corrected sentence pairs, it returns typed edits as JSON.
+
+### Local run
+
+From the repository root (after installing ERRANT and the spaCy model as above):
+
+```
+pip install -r service/requirements.txt
+uvicorn service.app:app --host 0.0.0.0 --port 8000
+```
+
+Or: `python -m service`
+
+- Health: `GET /health` → `{"status":"ok"}`
+- Annotate: `POST /v1/annotate`
+- Interactive docs: `http://localhost:8000/docs`
+
+Example request:
+
+```
+curl -s http://localhost:8000/v1/annotate \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "sentences": [
+      {"id": "1", "original": "This are a test.", "corrected": "These are a test."},
+      {"id": "2", "original": "He go home.", "corrected": "He goes home."}
+    ],
+    "tokenise": true
+  }'
+```
+
+`tokenise` defaults to `true` (spaCy word tokenization for raw English). Set it to `false` only if inputs are already whitespace-tokenized like the CLI.
+
+### Docker
+
+```
+docker build -t errant-service .
+docker run -d -p 8000:8000 --name errant-service errant-service
+```
+
+### Java client example
+
+```java
+HttpClient client = HttpClient.newHttpClient();
+String body = """
+  {"sentences":[{"id":"1","original":"This are a test.","corrected":"These are a test."}],"tokenise":true}
+  """;
+HttpRequest request = HttpRequest.newBuilder()
+    .uri(URI.create("http://localhost:8000/v1/annotate"))
+    .header("Content-Type", "application/json")
+    .POST(HttpRequest.BodyPublishers.ofString(body))
+    .build();
+HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
+System.out.println(response.body());
+```
+
 ## Development for Other Languages
 
 If you want to develop ERRANT for other languages, you should mimic the `errant/en` directory structure. For example, ERRANT for French should import a merger from `errant.fr.merger` and a classifier from `errant.fr.classifier` that respectively have equivalent `get_rule_edits` and `classify` methods. You will also need to add `'fr'` to the list of supported languages in `errant/__init__.py`.
