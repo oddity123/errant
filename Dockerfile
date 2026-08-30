@@ -2,17 +2,20 @@ FROM python:3.11-slim
 
 WORKDIR /app
 
-# System deps for spaCy wheels / builds
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential \
+# Aliyun Debian + PyPI (mainland China)
+RUN sed -i 's/deb.debian.org/mirrors.aliyun.com/g' /etc/apt/sources.list.d/debian.sources \
+    && apt-get update && apt-get install -y --no-install-recommends \
+        build-essential \
     && rm -rf /var/lib/apt/lists/*
+
+ENV PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/ \
+    PIP_TRUSTED_HOST=mirrors.aliyun.com
 
 COPY pyproject.toml README.md LICENSE.md ./
 COPY errant ./errant
 COPY service ./service
 
-RUN pip install --no-cache-dir -U pip setuptools wheel \
-    && pip install --no-cache-dir . \
+RUN pip install --no-cache-dir . \
     && pip install --no-cache-dir -r service/requirements.txt \
     && python -m spacy download en_core_web_sm
 

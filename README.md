@@ -228,6 +228,11 @@ Format the edit for an output M2 file. `id` is the annotator id.
 
 A FastAPI wrapper exposes ERRANT as a batch HTTP API for other applications (e.g. Java grammar-correction clients). Given original/corrected sentence pairs, it returns typed edits as JSON.
 
+Base URL (default): `http://<host>:8000`  
+Content-Type: `application/json`  
+Interactive OpenAPI: `http://<host>:8000/docs`  
+No authentication is required.
+
 ### Local run
 
 From the repository root (after installing ERRANT and the spaCy model as above):
@@ -239,48 +244,174 @@ uvicorn service.app:app --host 0.0.0.0 --port 8000
 
 Or: `python -m service`
 
-- Health: `GET /health` → `{"status":"ok"}`
-- Annotate: `POST /v1/annotate`
-- Interactive docs: `http://localhost:8000/docs`
-
-Example request:
-
-```
-curl -s http://localhost:8000/v1/annotate \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "sentences": [
-      {"id": "1", "original": "This are a test.", "corrected": "These are a test."},
-      {"id": "2", "original": "He go home.", "corrected": "He goes home."}
-    ],
-    "tokenise": true
-  }'
-```
-
-`tokenise` defaults to `true` (spaCy word tokenization for raw English). Set it to `false` only if inputs are already whitespace-tokenized like the CLI.
-
 ### Docker
 
 ```
-docker build -t errant-service .
-docker run -d -p 8000:8000 --name errant-service errant-service
+docker build -t errant-service:latest .
+docker run -d -p 8000:8000 --name errant-service errant-service:latest
 ```
+
+To export a tarball for manual upload to a server:
+
+```
+docker save errant-service:latest | gzip > errant-service-latest.tar.gz
+# on the server:
+gunzip -c errant-service-latest.tar.gz | docker load
+docker run -d --restart unless-stopped -p 8000:8000 --name errant-service errant-service:latest
+```
+
+### `GET /health`
+
+Liveness / readiness. Returns `200` when the spaCy/ERRANT annotator is loaded.
+
+```
+{"status": "ok"}
+```
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `status` | string | Always `"ok"` on success |
+
+Error: `503` if the annotator is not ready (`{"detail":"Annotator not ready"}`).
+
+### `POST /v1/annotate`
+
+Batch-classify grammatical error types for one or more original/corrected sentence pairs (e.g. after a GEC model produces the corrected text).
+
+**Request body**
+
+```
+{
+  "sentences": [
+    {"id": "1", "original": "This are a test.", "corrected": "These are a test."},
+    {"id": "2", "original": "He go home.", "corrected": "He goes home."}
+  ],
+  "tokenise": true
+}
+```
+
+| Field | Type | Required | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `sentences` | array | yes | — | At least one sentence pair; empty array → `422` |
+| `sentences[].id` | string \| null | no | `null` | Client correlation id; echoed in the response |
+| `sentences[].original` | string | yes | — | Learner / original English sentence (non-empty) |
+| `sentences[].corrected` | string | yes | — | Corrected English sentence (non-empty) |
+| `tokenise` | boolean | no | `true` | `true` = spaCy tokenizes raw text (recommended for Java). `false` = inputs are already whitespace-tokenized like the CLI |
+
+**Success response `200`**
+
+```
+{
+  "results": [
+    {
+      "id": "1",
+      "original": "This are a test.",
+      "corrected": "These are a test.",
+      "edits": [
+        {
+          "o_start": 0,
+          "o_end": 1,
+          "o_str": "This",
+          "c_start": 0,
+          "c_end": 1,
+          "c_str": "These",
+          "type": "R:DET"
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "2",
+      "original": "He go home.",
+      "corrected": "He goes home.",
+      "edits": [
+        {
+          "o_start": 1,
+          "o_end": 2,
+          "o_str": "go",
+          "c_start": 1,
+          "c_end": 2,
+          "c_str": "goes",
+          "type": "R:VERB:SVA"
+        }
+      ],
+      "error": null
+    }
+  ]
+}
+```
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `results` | array | One entry per request sentence, **same order** as input |
+| `results[].id` | string \| null | Echo of request `id` |
+| `results[].original` | string | Echo of request `original` |
+| `results[].corrected` | string | Echo of request `corrected` |
+| `results[].edits` | array | ERRANT edits; empty if no change or on per-item failure |
+| `results[].edits[].o_start` | int | Token start index in **original** (inclusive) |
+| `results[].edits[].o_end` | int | Token end index in **original** (exclusive) |
+| `results[].edits[].o_str` | string | Original token span text |
+| `results[].edits[].c_start` | int | Token start index in **corrected** (inclusive) |
+| `results[].edits[].c_end` | int | Token end index in **corrected** (exclusive) |
+| `results[].edits[].c_str` | string | Corrected token span text |
+| `results[].edits[].type` | string | ERRANT error type, e.g. `R:VERB:SVA`, `M:DET`, `R:SPELL` |
+| `results[].error` | string \| null | Per-item error message; `null` on success. Batch still returns `200` if other items succeed |
+
+**HTTP errors**
+
+| Status | When |
+| --- | --- |
+| `422` | Invalid body (missing fields, empty `sentences`, empty `original`/`corrected`) |
+| `503` | Annotator not loaded yet |
 
 ### Java client example
 
+JDK `HttpClient` + Jackson (field names match the JSON above):
+
 ```java
-HttpClient client = HttpClient.newHttpClient();
-String body = """
-  {"sentences":[{"id":"1","original":"This are a test.","corrected":"These are a test."}],"tokenise":true}
-  """;
-HttpRequest request = HttpRequest.newBuilder()
-    .uri(URI.create("http://localhost:8000/v1/annotate"))
+public record SentencePair(String id, String original, String corrected) {}
+public record AnnotateRequest(List<SentencePair> sentences, Boolean tokenise) {}
+public record EditOut(int o_start, int o_end, String o_str,
+                      int c_start, int c_end, String c_str, String type) {}
+public record SentenceResult(String id, String original, String corrected,
+                             List<EditOut> edits, String error) {}
+public record AnnotateResponse(List<SentenceResult> results) {}
+
+String baseUrl = "http://127.0.0.1:8000"; // or your server
+ObjectMapper mapper = new ObjectMapper();
+
+AnnotateRequest req = new AnnotateRequest(
+    List.of(
+        new SentencePair("1", "This are a test.", "These are a test."),
+        new SentencePair("2", "He go home.", "He goes home.")
+    ),
+    true
+);
+
+HttpRequest httpReq = HttpRequest.newBuilder()
+    .uri(URI.create(baseUrl + "/v1/annotate"))
     .header("Content-Type", "application/json")
-    .POST(HttpRequest.BodyPublishers.ofString(body))
+    .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(req)))
     .build();
-HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
-System.out.println(response.body());
+
+HttpResponse<String> httpRes = HttpClient.newHttpClient()
+    .send(httpReq, HttpResponse.BodyHandlers.ofString());
+
+if (httpRes.statusCode() != 200) {
+    throw new IllegalStateException("ERRANT HTTP " + httpRes.statusCode() + ": " + httpRes.body());
+}
+AnnotateResponse body = mapper.readValue(httpRes.body(), AnnotateResponse.class);
+for (SentenceResult r : body.results()) {
+    if (r.error() != null) {
+        continue; // per-item failure
+    }
+    for (EditOut e : r.edits()) {
+        // e.type() e.g. "R:VERB:SVA"
+    }
+}
 ```
+
+Spring `WebClient` / `RestClient` can POST the same JSON to `/v1/annotate` and bind to equivalent POJOs. Prefer `tokenise: true` (or omit the field) when sentences are normal English from your GEC model.
 
 ## Development for Other Languages
 

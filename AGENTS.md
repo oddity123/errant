@@ -31,3 +31,62 @@ curl -s http://127.0.0.1:8000/health
 curl -s http://127.0.0.1:8000/v1/annotate -H 'Content-Type: application/json' \
   -d '{"sentences":[{"id":"1","original":"This are a test.","corrected":"These are a test."}]}'
 ```
+
+Request/response field details and Java client examples: see `README.md` → **HTTP Service**.
+
+### Deploy HTTP service to a server
+
+Preferred path: build a Docker image, export a tarball, upload manually, then load and run on the server. Image tag: `errant-service:latest`. API listens on port `8000` (`GET /health`, `POST /v1/annotate`). No auth in the current service — prefer private network or put a reverse proxy in front for public exposure.
+
+#### 1. Build and export (dev machine / this Cloud Agent)
+
+```bash
+# From repo root
+docker build -t errant-service:latest .
+mkdir -p dist
+docker save errant-service:latest | gzip > dist/errant-service-latest.tar.gz
+sha256sum dist/errant-service-latest.tar.gz
+```
+
+`dist/` is git-ignored. Expected size is roughly ~270MB compressed. In this Cloud Agent environment, large tarballs may not fit under `/opt/cursor/artifacts/` — keep the file under `/workspace/dist/` and download from the workspace.
+
+#### 2. Upload to the server
+
+```bash
+# Example: scp from your laptop after downloading the tarball
+scp dist/errant-service-latest.tar.gz user@YOUR_SERVER:/path/to/
+```
+
+#### 3. Load and run on the server
+
+```bash
+gunzip -c errant-service-latest.tar.gz | docker load
+docker run -d --restart unless-stopped -p 8000:8000 --name errant-service errant-service:latest
+
+curl -s http://127.0.0.1:8000/health
+# Expect: {"status":"ok"}
+```
+
+Clients (e.g. khankiddo) call `http://SERVER_IP:8000/v1/annotate`. Same host as the Java app: use `http://127.0.0.1:8000`.
+
+Useful ops:
+
+```bash
+docker logs -f errant-service
+docker restart errant-service
+docker rm -f errant-service
+```
+
+#### 4. Alternative: run without Docker on the server
+
+```bash
+git clone <repo> && cd errant
+python3 -m venv errant_env
+source errant_env/bin/activate
+pip install -e .
+pip install -r service/requirements.txt
+python -m spacy download en_core_web_sm
+uvicorn service.app:app --host 0.0.0.0 --port 8000
+```
+
+Use systemd/supervisor (or similar) to keep the process up in production.
