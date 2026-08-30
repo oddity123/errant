@@ -41,10 +41,8 @@ Preferred path: build a Docker image, export a tarball, upload manually, then lo
 #### 1. Build and export (dev machine / this Cloud Agent)
 
 ```bash
-# From repo root (Dockerfile defaults to Aliyun Debian mirrors)
+# From repo root
 docker build -t errant-service:latest .
-# Optional: Tsinghua / USTC / official
-# docker build --build-arg DEBIAN_MIRROR=https://mirrors.tuna.tsinghua.edu.cn -t errant-service:latest .
 mkdir -p dist
 docker save errant-service:latest | gzip > dist/errant-service-latest.tar.gz
 sha256sum dist/errant-service-latest.tar.gz
