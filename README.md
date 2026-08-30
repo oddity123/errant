@@ -247,8 +247,16 @@ Or: `python -m service`
 ### Docker
 
 ```
-docker build -t errant-service .
-docker run -d -p 8000:8000 --name errant-service errant-service
+docker build -t errant-service:latest .
+docker run -d -p 8000:8000 --name errant-service errant-service:latest
+```
+
+The image uses Aliyun Debian mirrors by default (faster in mainland China). Switch if needed:
+
+```
+docker build --build-arg DEBIAN_MIRROR=https://mirrors.tuna.tsinghua.edu.cn -t errant-service:latest .
+docker build --build-arg DEBIAN_MIRROR=https://mirrors.ustc.edu.cn -t errant-service:latest .
+docker build --build-arg DEBIAN_MIRROR=http://deb.debian.org -t errant-service:latest .
 ```
 
 To export a tarball for manual upload to a server:
