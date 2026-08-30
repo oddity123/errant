@@ -17,7 +17,7 @@ COPY service ./service
 
 RUN pip install --no-cache-dir . \
     && pip install --no-cache-dir -r service/requirements.txt \
-    && pip install --no-cache-dir en-core-web-sm
+    && python -m spacy download en_core_web_sm
 
 EXPOSE 8000
 
